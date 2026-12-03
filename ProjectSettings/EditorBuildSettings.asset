@@ -6,9 +6,7 @@ EditorBuildSettings:
   serializedVersion: 2
   m_Scenes:
   - enabled: 1
-    path: Assets/TheLastKing/Scenes/LastKingTable.unity
-    guid: a26670379610cd44f95b1462c59f0cc8
-  - enabled: 1
-    path: Assets/RevolverMVP/Scenes/SingleMatch.unity
-    guid: bd98b44dee3a9624792aafba0dda4a3d
-  m_configObjects: {}
+    path: Assets/DeadMansHand/Scenes/FullGame.unity
+    guid: 47a9259b5b274c245a0b181fb62dd179
+  m_configObjects:
+    com.unity.input.settings.actions: {fileID: -944628639613478452, guid: 2bcd2660ca9b64942af0de543d8d7100, type: 3}
