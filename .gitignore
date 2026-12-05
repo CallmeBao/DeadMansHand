@@ -21,12 +21,17 @@ Server/server-demo-*.log
 Server/SHARE-WITH-FRIEND.txt
 
 QA/
-Server/
 Tools/Dependencies/
 *.log
+server/.env
+server/__pycache__/
+server/.venv/
+server/data/
+*.blob
 
 # Existing repository exclusions
-/Library/
+/Assets/_Recovery/
+/Assets/_Recovery.meta
 /Temp/
 /Obj/
 /Logs/

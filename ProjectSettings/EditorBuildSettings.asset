@@ -8,5 +8,11 @@ EditorBuildSettings:
   - enabled: 1
     path: Assets/DeadMansHand/Scenes/FullGame.unity
     guid: 47a9259b5b274c245a0b181fb62dd179
+  - enabled: 1
+    path: Assets/DeadMansHand/Scenes/DemoBattle.unity
+    guid: e105eb77a213a0d44970d352c86a5a77
+  - enabled: 1
+    path: Assets/DeadMansHand/Scenes/PhysicsLab.unity
+    guid: 0db1ecdae7eb6b74d83f1b664a2f050d
   m_configObjects:
     com.unity.input.settings.actions: {fileID: -944628639613478452, guid: 2bcd2660ca9b64942af0de543d8d7100, type: 3}

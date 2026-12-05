@@ -35,6 +35,21 @@ namespace DeadMansHand.Full
         Button lockButton;
         readonly List<CardWidget> cards = new List<CardWidget>(), backs = new List<CardWidget>();
         CardWidget revealA, revealB;
+        OnlineClient online;
+        string serverUrl = OnlineUrl.DefaultServerUrl, deviceUid = "", nickname = "", preferredSide = "random";
+        string ownNick = "BẠN", enemyNick = "ĐỐI THỦ";
+        OnlinePlayerInfo[] onlinePlayers = new OnlinePlayerInfo[0];
+        bool isOnlineMatch, onlineLockPending;
+        int onlineSeat;
+        MatchStateMessage onlineState;
+        string pendingChallengeId = "", lobbyNotice = "";
+        float challengeRemaining;
+        int refreshNoticeEpoch;
+        InputField nicknameInput;
+        Text onlineStatusLabel, lobbyCountLabel, lobbySubCountLabel, lobbyNoticeLabel, challengeTimerLabel, lobbyRefreshText;
+        Button registerButton, sideRandomBtn, sideKingBtn, sideSlaveBtn, lobbyRefreshBtn;
+        RefreshSpinner lobbyRefreshSpinner;
+        RectTransform lobbyListContent;
         static readonly Color Ink = C("17130F"), Panel = C("211B14"), Gold = C("C7A15D"), Cream = C("F0DFBB"), Teal = C("245C58"), Muted = C("C1AE8C");
         const string Help = "King thắng Citizen → Citizen thành Slave.\nCitizen thắng Slave → Slave bị loại.\nSlave thắng King → Slave thành King mới.\n\nHai Citizen: cả hai bị loại; người giữ King nhận 1 coin. Hai Slave: hòa và trở lại tay.\n\nBên thua lượt nhận 1 coin. Đủ 5 coin → thua trận. Hết Citizen trên tay và trong kho → người giữ King thua. Kho cạn và tay hết bài → thua.\n\nCó 30 giây để chọn và khóa. Hết giờ: dùng lá đã chọn; chưa chọn: lấy ngẫu nhiên. Kho 12 Citizen bù tay lên tối đa 3 lá.";
         void Start()
@@ -44,6 +59,8 @@ namespace DeadMansHand.Full
             Application.targetFrameRate = 60;
             reduced = PlayerPrefs.GetInt("dmh.reduced", 0) == 1;
             volume = PlayerPrefs.GetFloat("dmh.volume", .55f);
+            deviceUid = OnlineIdentity.GetOrCreateUid();
+            serverUrl = OnlineUrl.ResolveEndpoint();
             smoke = Array.IndexOf(Environment.GetCommandLineArgs(), "-fullSmoke") >= 0;
             font = Resources.GetBuiltinResource<Font>("LegacyRuntime.ttf");
             titleFont = Font.CreateDynamicFontFromOSFont(new[]{"Georgia", "Times New Roman", "Arial"}, 40);
@@ -61,6 +78,8 @@ namespace DeadMansHand.Full
             sound = gameObject.AddComponent<MatchAudio>();
             sound.SetVolume(volume);
             sound.StartAmbient();
+            online = gameObject.AddComponent<OnlineClient>();
+            WireOnline();
             Menu();
             if (smoke)
                 StartCoroutine(GuardSmoke());
@@ -83,6 +102,11 @@ namespace DeadMansHand.Full
             ownDebt.Clear(); enemyDebt.Clear();
             cards.Clear();
             backs.Clear();
+            nicknameInput = null;
+            onlineStatusLabel = lobbyCountLabel = lobbySubCountLabel = lobbyNoticeLabel = challengeTimerLabel = lobbyRefreshText = null;
+            registerButton = sideRandomBtn = sideKingBtn = sideSlaveBtn = lobbyRefreshBtn = null;
+            lobbyRefreshSpinner = null;
+            lobbyListContent = null;
             screen = name;
             page = Rect(canvas, name, 0, 0, 1600, 900);
             if(name != "game") Art(page, "room", 0, 0, 1600, 900);
@@ -92,16 +116,18 @@ namespace DeadMansHand.Full
         void Menu()
         {
             Reset(); Page("menu");
+            online?.Disconnect(silent: true);
             Box(page, 60, 70, 605, 745, new Color(.07f,.055f,.04f,.96f));
-            Label(page,"MỘT MÓN NỢ. MỘT CƠ HỘI SỐNG.",100,100,520,35,21,Gold);
-            var title=Label(page,"DEAD MAN’S\nHAND",98,155,530,170,72,Cream); title.font=titleFont;
-            Label(page,"Đọc đối thủ. Đừng để cán cân gọi tên bạn.",102,341,510,60,25,Muted);
-            Btn(page,"CHƠI ĐƠN",105,430,510,58,Teal,Side);
-            Btn(page,"HƯỚNG DẪN",105,501,510,55,Panel,()=>{tutorial=0;Tutorial();});
-            Btn(page,"CÀI ĐẶT",105,569,248,55,Panel,Settings);
-            Btn(page,"CREDITS",367,569,248,55,Panel,Credits);
-            Btn(page,"THOÁT",105,637,510,55,Panel,()=>Application.Quit());
-            Label(page,"LUẬT 2.0  •  12 CITIZEN  •  5 COIN NỢ",105,741,510,35,21,Gold);
+            Label(page,"MỘT MÓN NỢ. MỘT CƠ HỘI SỐNG.",100,98,520,35,21,Gold);
+            var title=Label(page,"DEAD MAN’S\nHAND",98,146,530,170,72,Cream); title.font=titleFont;
+            Label(page,"Đọc đối thủ. Đừng để cán cân gọi tên bạn.",102,332,510,60,25,Muted);
+            Btn(page,"CHƠI ĐƠN",105,415,510,54,Teal,Side);
+            Btn(page,"CHƠI ONLINE",105,480,510,54,Gold,EnterOnline);
+            Btn(page,"HƯỚNG DẪN",105,545,510,52,Panel,()=>{tutorial=0;Tutorial();});
+            Btn(page,"CÀI ĐẶT",105,608,248,52,Panel,Settings);
+            Btn(page,"CREDITS",367,608,248,52,Panel,Credits);
+            Btn(page,"THOÁT",105,671,510,52,Panel,()=>Application.Quit());
+            Label(page,"LUẬT 2.0  •  12 CITIZEN  •  5 COIN NỢ",105,745,510,35,21,Gold);
             var a=CardUI(page,755,255,205,339,null); a.Set(Kind.King); a.root.localRotation=Quaternion.Euler(0,0,9);
             var b=CardUI(page,970,220,205,339,null); b.Set(Kind.Citizen);
             var c=CardUI(page,1185,255,205,339,null); c.Set(Kind.Slave); c.root.localRotation=Quaternion.Euler(0,0,-9);
@@ -129,6 +155,11 @@ namespace DeadMansHand.Full
 
         void Solo(bool king)
         {
+            isOnlineMatch = false;
+            onlineState = null;
+            onlineLockPending = false;
+            ownNick = "BẠN";
+            enemyNick = "ĐỐI THỦ";
             paused = false;
             match = new Match(king, rng.Next());
             sequence = aiSequence = 0;
@@ -203,16 +234,29 @@ namespace DeadMansHand.Full
 
         PlayingCard[] Hand()
         {
+            if (isOnlineMatch)
+            {
+                if (onlineState == null || onlineState.ownHand == null)
+                    return new PlayingCard[0];
+                var list = new PlayingCard[onlineState.ownHand.Length];
+                for (int i = 0; i < onlineState.ownHand.Length; i++)
+                    list[i] = onlineState.ownHand[i].ToPlayingCard();
+                return list;
+            }
             return match?.hands[0].ToArray() ?? new PlayingCard[0];
         }
 
         bool Locked()
         {
+            if (isOnlineMatch)
+                return onlineLockPending || (onlineState != null && onlineState.ownLocked);
             return match?.locked[0] ?? false;
         }
 
         bool Done()
         {
+            if (isOnlineMatch)
+                return onlineState != null && onlineState.finished;
             return match?.Finished ?? false;
         }
 
@@ -223,8 +267,13 @@ namespace DeadMansHand.Full
             var h = Hand();
             if (slot < 0 || slot >= h.Length || Locked() || Done())
                 return;
+            if (isOnlineMatch && (onlineState == null || onlineState.awaitingNextTurn))
+                return;
             selected = h[slot].id;
-            match.Select(0, selected, ++sequence);
+            if (isOnlineMatch)
+                online?.SelectCard(onlineState.matchId, onlineState.turn, selected, ++sequence);
+            else
+                match.Select(0, selected, ++sequence);
             cards[slot].spring.Kick(38);
             sound.Play("select");
             Refresh();
@@ -234,51 +283,116 @@ namespace DeadMansHand.Full
         {
             if (paused || transition > 0 || selected < 0 || Locked() || Done())
                 return;
-            match.Lock(0, selected, ++sequence);
+            if (isOnlineMatch && (onlineState == null || onlineState.awaitingNextTurn))
+                return;
+            if (isOnlineMatch)
+            {
+                onlineLockPending = true;
+                online?.LockCard(onlineState.matchId, onlineState.turn, selected, ++sequence);
+            }
+            else
+            {
+                match.Lock(0, selected, ++sequence);
+            }
             sound.Play("lock");
             Refresh();
         }
 
         void Refresh()
         {
-            if(screen!="game") return;
-            var h=Hand(); int seat=0;
-            int own=match.coins[0],enemy=match.coins[1],ec=match.hands[1].Count,t=match.turn;
-            int stock=match.reserve;
-            var records=match.history.ToArray();
-            bool reveal=match.AwaitingNextTurn;
-            bool can=!paused&&!Done()&&!reveal&&transition<=0&&!Locked()&&modal==null;
-            heading.text="CHƠI ĐƠN"+"  /  LƯỢT "+t;
-            reserve.text=stock==0?"KHO ĐÃ CẠN\nKhông còn rút bài":"KHO CITIZEN\n"+stock+" / 12";
-            ownCoin.text="BẠN\nNỢ "+own+" / 5"; enemyCoin.text="ĐỐI THỦ\nNỢ "+enemy+" / 5";
-            ownDanger.text=own>=5?"MÓN NỢ ĐẾN HẠN":own==4?"Thêm 1 coin nợ\nsẽ thua trận":"Đủ 5 coin nợ:\nthua trận";
-            enemyDanger.text=enemy>=5?"MÓN NỢ ĐẾN HẠN":enemy==4?"Cách thất bại\n1 coin nợ":"Đủ 5 coin nợ:\nthua trận";
-            ownDanger.color=own>=4?C("E1947F"):Muted; enemyDanger.color=enemy>=4?C("E1947F"):Muted;
-            for(int i=0;i<5;i++){ownDebt[i].color=i<own?Color.white:new Color(.25f,.22f,.18f,1);enemyDebt[i].color=i<enemy?Color.white:new Color(.25f,.22f,.18f,1);}
-            scale.SetCoins(own,enemy,reduced);
-            for(int i=0;i<3;i++)
+            if (screen != "game") return;
+            if (!isOnlineMatch && match == null) return;
+            if (isOnlineMatch && onlineState == null) return;
+
+            var h = Hand();
+            int seat = isOnlineMatch ? onlineState.seat : 0;
+            int own = isOnlineMatch ? onlineState.ownCoins : match.coins[0];
+            int enemy = isOnlineMatch ? onlineState.enemyCoins : match.coins[1];
+            int ec = isOnlineMatch ? onlineState.enemyHandCount : match.hands[1].Count;
+            int t = isOnlineMatch ? onlineState.turn : match.turn;
+            int stock = isOnlineMatch ? onlineState.reserve : match.reserve;
+            TurnRecord[] records = isOnlineMatch
+                ? (onlineState.history ?? new OnlineTurnRecordDto[0]).Select(r => r.ToTurnRecord()).ToArray()
+                : match.history.ToArray();
+            bool reveal = isOnlineMatch ? onlineState.awaitingNextTurn : match.AwaitingNextTurn;
+            bool enemyReady = isOnlineMatch ? onlineState.enemyLocked : match.locked[1];
+            string ownDisplay = isOnlineMatch ? ownNick : "BẠN";
+            string enemyDisplay = isOnlineMatch ? enemyNick : "ĐỐI THỦ";
+            bool can = !paused && !Done() && !reveal && transition <= 0 && !Locked() && modal == null;
+
+            heading.text = (isOnlineMatch ? "CHƠI ONLINE (" + ownDisplay + " vs " + enemyDisplay + ")" : "CHƠI ĐƠN") + "  /  LƯỢT " + t;
+            reserve.text = stock == 0 ? "KHO ĐÃ CẠN\nKhông còn rút bài" : "KHO CITIZEN\n" + stock + " / 12";
+            ownCoin.text = ownDisplay + "\nNỢ " + own + " / 5";
+            enemyCoin.text = enemyDisplay + "\nNỢ " + enemy + " / 5";
+            ownDanger.text = own >= 5 ? "MÓN NỢ ĐẾN HẠN" : own == 4 ? "Thêm 1 coin nợ\nsẽ thua trận" : "Đủ 5 coin nợ:\nthua trận";
+            enemyDanger.text = enemy >= 5 ? "MÓN NỢ ĐẾN HẠN" : enemy == 4 ? "Cách thất bại\n1 coin nợ" : "Đủ 5 coin nợ:\nthua trận";
+            ownDanger.color = own >= 4 ? C("E1947F") : Muted;
+            enemyDanger.color = enemy >= 4 ? C("E1947F") : Muted;
+            for (int i = 0; i < 5; i++)
             {
-                cards[i].root.gameObject.SetActive(i<h.Length);
-                if(i<h.Length){cards[i].Set(h[i].kind);cards[i].Select(h[i].id==selected&&!reveal&&!Done());cards[i].button.interactable=can;cards[i].spring.reducedMotion=reduced;cards[i].art.color=reveal||Done()?new Color(.72f,.72f,.72f):Color.white;}
-                backs[i].root.gameObject.SetActive(i<ec);backs[i].Set(null);backs[i].spring.reducedMotion=reduced;
+                ownDebt[i].color = i < own ? Color.white : new Color(.25f, .22f, .18f, 1);
+                enemyDebt[i].color = i < enemy ? Color.white : new Color(.25f, .22f, .18f, 1);
             }
-            phaseLabel.text=endingStarted&&!endingComplete?"MÓN NỢ ĐÃ ĐẾN HẠN":paused?"TẠM DỪNG":Done()?"TRẬN ĐẤU KẾT THÚC":reveal?"LẬT BÀI • PHÂN ĐỊNH":transition>0?"CHIA BÀI":Locked()?"ĐÃ KHÓA • CHỜ ĐỐI THỦ":"CHỌN BÀI • LƯỢT "+t;
-            lockButton.interactable=can&&selected>=0;
-            lockLabel.text=Done()?"TRẬN ĐÃ KẾT THÚC":reveal?"ĐANG PHÂN ĐỊNH":Locked()?"ĐÃ KHÓA":selected<0?"CHỌN MỘT LÁ":"KHÓA BÀI";
-            status.text=Done()?"":reveal?"Hai lá đã công khai":Locked()?"Lá của bạn đã được giữ kín":match.locked[1]?"Đối thủ đã sẵn sàng":"Đối thủ đang chọn";
-            var chosen=h.FirstOrDefault(c=>c.id==selected);
-            choiceHint.text=Done()?"":reveal?"Kết quả do luật quyết định; coin chỉ thể hiện món nợ.":Locked()?"Không thể đổi bài sau khi khóa.":chosen==null?"Chọn một lá. Có thể đổi ý trước khi khóa.":chosen.kind==Kind.King?"KING thắng Citizen • Thua Slave":chosen.kind==Kind.Citizen?"CITIZEN thắng Slave • Thua King":"SLAVE thắng King • Thua Citizen";
-            revealA.root.gameObject.SetActive(reveal||Done());revealB.root.gameObject.SetActive(reveal||Done());
-            if(records.Length>0)
+            scale.SetCoins(own, enemy, reduced);
+            for (int i = 0; i < 3; i++)
             {
-                var r=records[records.Length-1];revealA.Set(seat==0?r.a:r.b);revealB.Set(seat==0?r.b:r.a);
-                result.text=r.text.Replace("Ghế "+(seat+1),"Bạn").Replace("Ghế "+(2-seat),"Đối thủ");
-                historyLabel.text="Lượt "+r.turn+" • "+(seat==0?r.a:r.b)+" / "+(seat==0?r.b:r.a);
-                if(r.turn>lastRecord){lastRecord=r.turn;sound.Play("reveal");previousCoinTotal=own+enemy;StartCoroutine(RevealMotion());StartCoroutine(RevealCue(presentationEpoch,r));}
+                cards[i].root.gameObject.SetActive(i < h.Length);
+                if (i < h.Length)
+                {
+                    cards[i].Set(h[i].kind);
+                    cards[i].Select(h[i].id == selected && !reveal && !Done());
+                    cards[i].button.interactable = can;
+                    cards[i].spring.reducedMotion = reduced;
+                    cards[i].art.color = reveal || Done() ? new Color(.72f, .72f, .72f) : Color.white;
+                }
+                backs[i].root.gameObject.SetActive(i < ec);
+                backs[i].Set(null);
+                backs[i].spring.reducedMotion = reduced;
             }
-            else { result.text="Mỗi lựa chọn\nđều để lại dấu vết.";historyLabel.text="Chưa có lượt công khai."; }
-            if(Done()&&!endingStarted){endingStarted=true;StartCoroutine(EndSequence(presentationEpoch));}
-            if(Done()&&endingComplete&&modal==null) Results();
+            phaseLabel.text = endingStarted && !endingComplete ? "MÓN NỢ ĐÃ ĐẾN HẠN" : paused ? "TẠM DỪNG" : Done() ? "TRẬN ĐẤU KẾT THÚC" : reveal ? "LẬT BÀI • PHÂN ĐỊNH" : transition > 0 ? "CHIA BÀI" : Locked() ? "ĐÃ KHÓA • CHỜ ĐỐI THỦ" : "CHỌN BÀI • LƯỢT " + t;
+            lockButton.interactable = can && selected >= 0;
+            lockLabel.text = Done() ? "TRẬN ĐÃ KẾT THÚC" : reveal ? "ĐANG PHÂN ĐỊNH" : Locked() ? "ĐÃ KHÓA" : selected < 0 ? "CHỌN MỘT LÁ" : "KHÓA BÀI";
+            status.text = Done() ? "" : reveal ? "Hai lá đã công khai" : Locked() ? "Lá của bạn đã được giữ kín" : enemyReady ? "Đối thủ đã sẵn sàng" : "Đối thủ đang chọn";
+            var chosen = h.FirstOrDefault(c => c.id == selected);
+            choiceHint.text = Done() ? "" : reveal ? "Kết quả do luật quyết định; coin chỉ thể hiện món nợ." : Locked() ? "Không thể đổi bài sau khi khóa." : chosen == null ? "Chọn một lá. Có thể đổi ý trước khi khóa." : chosen.kind == Kind.King ? "KING thắng Citizen • Thua Slave" : chosen.kind == Kind.Citizen ? "CITIZEN thắng Slave • Thua King" : "SLAVE thắng King • Thua Citizen";
+            revealA.root.gameObject.SetActive(reveal || Done());
+            revealB.root.gameObject.SetActive(reveal || Done());
+            if (records.Length > 0)
+            {
+                var r = records[records.Length - 1];
+                revealA.Set(seat == 0 ? r.a : r.b);
+                revealB.Set(seat == 0 ? r.b : r.a);
+                result.text = FormatTurnText(r.text, seat, ownDisplay, enemyDisplay);
+                historyLabel.text = "Lượt " + r.turn + " • " + (seat == 0 ? r.a : r.b) + " / " + (seat == 0 ? r.b : r.a);
+                if (r.turn > lastRecord)
+                {
+                    lastRecord = r.turn;
+                    sound.Play("reveal");
+                    previousCoinTotal = own + enemy;
+                    StartCoroutine(RevealMotion());
+                    StartCoroutine(RevealCue(presentationEpoch, r));
+                }
+            }
+            else
+            {
+                result.text = "Mỗi lựa chọn\nđều để lại dấu vết.";
+                historyLabel.text = "Chưa có lượt công khai.";
+            }
+            if (Done() && !endingStarted)
+            {
+                endingStarted = true;
+                StartCoroutine(EndSequence(presentationEpoch));
+            }
+            if (Done() && endingComplete && modal == null)
+                Results();
+        }
+
+        string FormatTurnText(string raw, int seat, string ownName, string enemyName)
+        {
+            if (string.IsNullOrEmpty(raw)) return "";
+            if (!isOnlineMatch)
+                return raw.Replace("Ghế " + (seat + 1), "Bạn").Replace("Ghế " + (2 - seat), "Đối thủ");
+            return raw.Replace("Ghế " + (seat + 1), ownName).Replace("Ghế " + (2 - seat), enemyName);
         }
 
         IEnumerator RevealCue(int epoch, TurnRecord record)
@@ -291,17 +405,20 @@ namespace DeadMansHand.Full
 
         IEnumerator EndSequence(int epoch)
         {
-            yield return new WaitForSecondsRealtime(smoke?.2f:1.6f);
-            if(epoch!=presentationEpoch||screen!="game")yield break;
-            Close(); paused=false;Time.timeScale=1;
-            int seat=0,loser=match.Loser;
-            int own=match.coins[0],enemy=match.coins[1];
+            bool instantForfeit = isOnlineMatch && onlineState != null && onlineState.forfeit;
+            yield return new WaitForSecondsRealtime(smoke || instantForfeit ? .2f : 1.6f);
+            if (epoch != presentationEpoch || screen != "game") yield break;
+            Close(); paused = false; Time.timeScale = 1;
+            int seat = isOnlineMatch && onlineState != null ? onlineState.seat : 0;
+            int loser = isOnlineMatch && onlineState != null ? onlineState.loserSeat : match.Loser;
+            int own = isOnlineMatch && onlineState != null ? onlineState.ownCoins : match.coins[0];
+            int enemy = isOnlineMatch && onlineState != null ? onlineState.enemyCoins : match.coins[1];
             // The approved punishment is triggered by the five-debt condition only.
-            if(own>=5&&(loser==seat||loser<0)) AddShock(true);
-            if(enemy>=5&&(loser==1-seat||loser<0)) AddShock(false);
-            if(own>=5||enemy>=5){phaseLabel.text="MÓN NỢ ĐÃ ĐẾN HẠN";sound.Play("shock");yield return new WaitForSecondsRealtime(1.15f);}
-            if(epoch!=presentationEpoch||screen!="game")yield break;
-            endingComplete=true;Refresh();
+            if (own >= 5 && (loser == seat || loser < 0)) AddShock(true);
+            if (enemy >= 5 && (loser == 1 - seat || loser < 0)) AddShock(false);
+            if (own >= 5 || enemy >= 5) { phaseLabel.text = "MÓN NỢ ĐÃ ĐẾN HẠN"; sound.Play("shock"); yield return new WaitForSecondsRealtime(1.15f); }
+            if (epoch != presentationEpoch || screen != "game") yield break;
+            endingComplete = true; Refresh();
         }
 
         void AddShock(bool own)
@@ -331,8 +448,20 @@ namespace DeadMansHand.Full
 
         void Update()
         {
-
             var k = Keyboard.current;
+            if (screen == "online_register" && modal == null && k != null && k.enterKey.wasPressedThisFrame)
+            {
+                if (registerButton == null || registerButton.interactable)
+                    SubmitRegistration();
+                return;
+            }
+
+            if (screen == "online_lobby" && !string.IsNullOrEmpty(pendingChallengeId) && challengeTimerLabel != null)
+            {
+                challengeRemaining = Mathf.Max(0, challengeRemaining - Time.unscaledDeltaTime);
+                challengeTimerLabel.text = "Thời gian còn lại: " + Mathf.CeilToInt(challengeRemaining) + " s";
+            }
+
             if (k != null && screen == "game" && modal == null)
             {
                 if (k.digit1Key.wasPressedThisFrame)
@@ -349,6 +478,23 @@ namespace DeadMansHand.Full
                 Pause();
             if (screen != "game")
                 return;
+
+            if (isOnlineMatch)
+            {
+                if (onlineState != null && !onlineState.finished && !onlineState.awaitingNextTurn)
+                    remaining = Mathf.Max(0, remaining - Time.unscaledDeltaTime);
+
+                if (Done() && endingComplete && modal == null)
+                    Results();
+
+                if (timer != null && onlineState != null)
+                {
+                    timer.fontSize = Done() || onlineState.awaitingNextTurn ? 28 : 43;
+                    timer.text = Done() ? "KẾT THÚC" : onlineState.awaitingNextTurn ? "LẬT BÀI" : Mathf.CeilToInt(Mathf.Max(0, remaining)).ToString("00") + " s";
+                }
+                return;
+            }
+
             if (match != null && !paused && !match.Finished)
             {
                 if (transition > 0)
@@ -390,21 +536,44 @@ namespace DeadMansHand.Full
 
         void Results()
         {
-            int loser = match.Loser, seat = 0;
-            string why = match.Reason;
+            int seat = isOnlineMatch && onlineState != null ? onlineState.seat : 0;
+            int loser = isOnlineMatch && onlineState != null ? onlineState.loserSeat : match.Loser;
+            string why = isOnlineMatch && onlineState != null ? onlineState.reason : match.Reason;
+            int own = isOnlineMatch && onlineState != null ? onlineState.ownCoins : match.coins[0];
+            int enemy = isOnlineMatch && onlineState != null ? onlineState.enemyCoins : match.coins[1];
             bool win = loser >= 0 && loser != seat;
             sound.Play(win ? "win" : "lose");
             Modal(win ? "BẠN ĐƯỢC TỰ DO" : loser < 0 ? "TRẬN ĐẤU HÒA" : "MÓN NỢ ĐÃ ĐẾN HẠN");
             Label(modal, why, 100, 170, 700, 118, 30, Cream, TextAnchor.MiddleCenter);
-            Label(modal, "Nợ của bạn: " + match.coins[0] + " / 5\nNợ đối thủ: " + match.coins[1] + " / 5", 150, 310, 600, 90, 28, Gold, TextAnchor.MiddleCenter);
-            Btn(modal, "CHƠI LẠI", 120, 463, 310, 64, Gold, () =>
+            Label(modal, (isOnlineMatch ? ownNick : "Nợ của bạn") + ": " + own + " / 5\n" + (isOnlineMatch ? enemyNick : "Nợ đối thủ") + ": " + enemy + " / 5", 150, 310, 600, 90, 28, Gold, TextAnchor.MiddleCenter);
+            if (isOnlineMatch)
             {
-                Close();
-                Side();
+                Btn(modal, "VỀ SẢNH CHỜ", 120, 463, 310, 64, Gold, () =>
+                {
+                    Close();
+                    isOnlineMatch = false;
+                    onlineState = null;
+                    if (online != null && online.IsConnected)
+                    {
+                        online.ReturnLobby();
+                        OnlineLobby();
+                    }
+                    else
+                    {
+                        EnterOnline();
+                    }
+                });
+                Btn(modal, "VỀ MENU", 470, 463, 310, 64, Panel, Menu);
             }
-
-            );
-            Btn(modal, "VỀ MENU", 470, 463, 310, 64, Panel, Menu);
+            else
+            {
+                Btn(modal, "CHƠI LẠI", 120, 463, 310, 64, Gold, () =>
+                {
+                    Close();
+                    Side();
+                });
+                Btn(modal, "VỀ MENU", 470, 463, 310, 64, Panel, Menu);
+            }
         }
 
         void Pause()
@@ -418,8 +587,20 @@ namespace DeadMansHand.Full
                     Close();
                     paused = false;
                     Time.timeScale = 1;
+                    Refresh();
                 }
 
+                return;
+            }
+
+            if (isOnlineMatch)
+            {
+                Modal("TRẬN ĐẤU ONLINE");
+                modal.name = "Pause";
+                Label(modal, "Đồng hồ lượt đấu vẫn tiếp tục chạy.", 80, 165, 740, 100, 28, Cream, TextAnchor.MiddleCenter);
+                Btn(modal, "TIẾP TỤC", 200, 310, 500, 64, Gold, () => { Close(); Refresh(); });
+                Btn(modal, "RỜI BÀN & VỀ SẢNH", 200, 395, 500, 60, Teal, () => Leave(toLobby: true));
+                Btn(modal, "VỀ MENU", 200, 475, 500, 60, Panel, () => Leave(toLobby: false));
                 return;
             }
 
@@ -437,37 +618,67 @@ namespace DeadMansHand.Full
             }
 
             );
-            Btn(modal, "VỀ MENU", 200, 430, 500, 60, Panel, Leave);
+            Btn(modal, "VỀ MENU", 200, 430, 500, 60, Panel, () => Leave(toLobby: false));
         }
 
         void ShowHelp()
         {
             Modal("LUẬT BÀN CHƠI");
             ScrollText(modal, Help, 60, 122, 780, 418);
-            Btn(modal, "ĐÃ HIỂU", 300, 560, 300, 52, Gold, Close);
+            Btn(modal, "ĐÃ HIỂU", 300, 560, 300, 52, Gold, () => { Close(); Refresh(); });
         }
 
         void History()
         {
             Modal("LỊCH SỬ CÔNG KHAI");
-            var r = match.history.ToArray();
-            ScrollText(modal, string.Join("\n\n", r.Select(v => "Lượt " + v.turn + " • " + v.a + " / " + v.b + "\n" + v.text)), 60, 125, 780, 390);
-            Btn(modal, "ĐÓNG", 300, 550, 300, 55, Gold, Close);
+            int seat = isOnlineMatch && onlineState != null ? onlineState.seat : 0;
+            TurnRecord[] r = isOnlineMatch && onlineState != null
+                ? (onlineState.history ?? new OnlineTurnRecordDto[0]).Select(v => v.ToTurnRecord()).ToArray()
+                : match.history.ToArray();
+            string ownDisplay = isOnlineMatch ? ownNick : "Bạn";
+            string enemyDisplay = isOnlineMatch ? enemyNick : "Đối thủ";
+            string body = r.Length == 0
+                ? "Chưa có lượt công khai."
+                : string.Join("\n\n", r.Select(v => "Lượt " + v.turn + " • " + (seat == 0 ? v.a : v.b) + " / " + (seat == 0 ? v.b : v.a) + "\n" + FormatTurnText(v.text, seat, ownDisplay, enemyDisplay)));
+            ScrollText(modal, body, 60, 125, 780, 390);
+            Btn(modal, "ĐÓNG", 300, 550, 300, 55, Gold, () => { Close(); Refresh(); });
         }
 
-        void Leave()
+        void Leave(bool toLobby = false)
         {
             Modal("RỜI BÀN CHƠI?");
-            Label(modal, "Trận hiện tại sẽ bị hủy.\nKhông ghi nhận thắng hoặc thua.", 100, 180, 700, 120, 30, Cream, TextAnchor.MiddleCenter);
+            Label(modal, isOnlineMatch
+                ? "Rời trận giữa chừng sẽ bị tính thua cuộc.\nBạn chắc chắn muốn rời bàn?"
+                : "Trận hiện tại sẽ bị hủy.\nKhông ghi nhận thắng hoặc thua.",
+                100, 180, 700, 120, 30, Cream, TextAnchor.MiddleCenter);
             Btn(modal, "Ở LẠI", 120, 410, 310, 64, Gold, () =>
             {
                 Close();
                 paused = false;
                 Time.timeScale = 1;
-            }
-
-            );
-            Btn(modal, "RỜI TRẬN", 470, 410, 310, 64, Panel, Menu);
+            });
+            Btn(modal, "RỜI TRẬN", 470, 410, 310, 64, Panel, () =>
+            {
+                if (isOnlineMatch)
+                {
+                    if (onlineState != null && !onlineState.finished)
+                        online?.LeaveMatch(onlineState.matchId);
+                    isOnlineMatch = false;
+                    onlineState = null;
+                    Close();
+                    if (toLobby && online != null && online.IsRegistered)
+                    {
+                        online.ReturnLobby();
+                        OnlineLobby();
+                    }
+                    else
+                        Menu();
+                }
+                else
+                {
+                    Menu();
+                }
+            });
         }
 
 
@@ -548,6 +759,11 @@ namespace DeadMansHand.Full
             if (!smoke)
                 StopAllCoroutines();
             match = null;
+            isOnlineMatch = false;
+            onlineState = null;
+            onlineLockPending = false;
+            pendingChallengeId = "";
+            lobbyNotice = "";
             paused = false;
             Time.timeScale = 1;
             selected = -1;
@@ -557,6 +773,7 @@ namespace DeadMansHand.Full
         void OnDestroy()
         {
             Time.timeScale = 1;
+            online?.Disconnect(silent: true);
         }
 
         void Close()
@@ -578,6 +795,17 @@ namespace DeadMansHand.Full
             modal = Rect(shade, "Modal", 350, 125, 900, 650);
             Box(modal, 0, 0, 900, 650, Ink);
             var caption=Label(modal, title, 40, 35, 820, 65, 35, Gold, TextAnchor.MiddleCenter); caption.font=titleFont;
+        }
+
+        void WideModal(string title)
+        {
+            Close();
+            var shade = Box(canvas, 0, 0, 1600, 900, new Color(0, 0, 0, .78f));
+            shade.GetComponent<Image>().raycastTarget = true;
+            modal = Rect(shade, "Modal", 230, 90, 1140, 720);
+            Box(modal, 0, 0, 1140, 720, Ink);
+            var caption = Label(modal, title, 40, 26, 1060, 56, 34, Gold, TextAnchor.MiddleCenter);
+            caption.font = titleFont;
         }
 
         void Title(string a, string b)
@@ -634,6 +862,12 @@ namespace DeadMansHand.Full
 
         void Frame(RectTransform parent)
         {
+            var im = parent.GetComponent<Image>();
+            if (im != null && im.sprite == null && im.color.a > 0f && !(parent.sizeDelta.x >= 1600f && parent.sizeDelta.y >= 900f))
+            {
+                im.sprite = ApprovedArt.BeveledFill();
+                im.type = Image.Type.Sliced;
+            }
             var go=new GameObject("Brass frame",typeof(RectTransform),typeof(BrassFrame));
             var r=go.GetComponent<RectTransform>();r.SetParent(parent,false);r.anchorMin=Vector2.zero;r.anchorMax=Vector2.one;r.offsetMin=r.offsetMax=Vector2.zero;
             go.GetComponent<BrassFrame>().raycastTarget=false;
@@ -679,16 +913,659 @@ namespace DeadMansHand.Full
             return b;
         }
 
-        InputField Field(Transform p, string initial, float x, float y, float w, float h)
+        Button FlatChoiceBtn(Transform p, string title, float x, float y, float w, float h, UnityEngine.Events.UnityAction action)
+        {
+            var r = Rect(p, "Choice", x, y, w, h);
+            var im = r.gameObject.AddComponent<Image>();
+            im.color = Ink;
+            im.raycastTarget = true;
+            var b = r.gameObject.AddComponent<Button>();
+            b.targetGraphic = im;
+            var c = b.colors;
+            c.highlightedColor = new Color(1.12f, 1.12f, 1.12f);
+            c.pressedColor = new Color(.78f, .78f, .78f);
+            b.colors = c;
+            b.onClick.AddListener(() =>
+            {
+                sound?.Play("select");
+                action();
+            });
+            Label(r, title, 4, 0, w - 8, h, 18, Cream, TextAnchor.MiddleCenter);
+            return b;
+        }
+
+        InputField Field(Transform p, string initial, float x, float y, float w, float h, string placeholder = "", int limit = 256)
         {
             var r = Box(p, x, y, w, h, C("0B171B"));
             r.GetComponent<Image>().raycastTarget = true;
             var f = r.gameObject.AddComponent<InputField>();
-            var t = Label(r, initial, 12, 7, w - 24, h - 14, 25, Cream, TextAnchor.MiddleLeft);
+            var t = Label(r, initial, 14, 7, w - 28, h - 14, 24, Cream, TextAnchor.MiddleLeft);
+            t.supportRichText = false;
             f.textComponent = t;
+            if (!string.IsNullOrEmpty(placeholder))
+            {
+                var ph = Label(r, placeholder, 14, 7, w - 28, h - 14, 22, new Color(Muted.r, Muted.g, Muted.b, .65f), TextAnchor.MiddleLeft);
+                f.placeholder = ph;
+            }
+            f.caretColor = Gold;
+            f.selectionColor = new Color(Gold.r, Gold.g, Gold.b, .35f);
             f.text = initial;
-            f.characterLimit = 256;
+            f.characterLimit = limit;
             return f;
+        }
+
+        void WireOnline()
+        {
+            if (online == null) return;
+
+            online.OnConnected += () =>
+            {
+                if (screen == "online_connecting" && onlineStatusLabel != null)
+                {
+                    onlineStatusLabel.color = Gold;
+                    onlineStatusLabel.text = "Đang xác thực thiết bị...";
+                }
+            };
+
+            online.OnNeedNickname += _ =>
+            {
+                OnlineRegister();
+            };
+
+            online.OnWelcome += msg =>
+            {
+                nickname = msg.nickname;
+                onlinePlayers = msg.players ?? new OnlinePlayerInfo[0];
+                pendingChallengeId = "";
+                lobbyNotice = "";
+                OnlineLobby();
+            };
+
+            online.OnPlayersUpdated += players =>
+            {
+                onlinePlayers = players ?? new OnlinePlayerInfo[0];
+                if (screen == "online_lobby")
+                    RebuildPlayerList();
+            };
+
+            online.OnLeaderboard += msg =>
+            {
+                if (screen == "online_lobby" && string.IsNullOrEmpty(pendingChallengeId))
+                    ShowLeaderboardModal(msg);
+            };
+
+            online.OnChallengeSent += msg =>
+            {
+                pendingChallengeId = msg.challengeId;
+                challengeRemaining = msg.timeoutSeconds;
+                if (screen == "online_lobby")
+                {
+                    ShowOutgoingChallengeModal(msg);
+                    RebuildPlayerList();
+                }
+            };
+
+            online.OnChallengeReceived += msg =>
+            {
+                pendingChallengeId = msg.challengeId;
+                challengeRemaining = msg.timeoutSeconds;
+                if (screen == "online_lobby")
+                {
+                    sound?.Play("reveal");
+                    ShowIncomingChallengeModal(msg);
+                    RebuildPlayerList();
+                }
+            };
+
+            online.OnChallengeDeclined += msg =>
+            {
+                bool wasPending = msg.challengeId == pendingChallengeId;
+                pendingChallengeId = "";
+                if (wasPending) Close();
+                lobbyNotice = string.IsNullOrEmpty(msg.byNickname)
+                    ? "Lời mời thách đấu đã bị từ chối."
+                    : msg.byNickname + " đã từ chối lời mời thách đấu.";
+                if (screen == "online_lobby")
+                {
+                    if (lobbyNoticeLabel != null) lobbyNoticeLabel.text = lobbyNotice;
+                    RebuildPlayerList();
+                }
+            };
+
+            online.OnChallengeCancelled += msg =>
+            {
+                bool wasPending = msg.challengeId == pendingChallengeId;
+                pendingChallengeId = "";
+                if (wasPending) Close();
+                lobbyNotice = string.IsNullOrEmpty(msg.reason) ? "Lời mời thách đấu đã bị hủy." : msg.reason;
+                if (screen == "online_lobby")
+                {
+                    if (lobbyNoticeLabel != null) lobbyNoticeLabel.text = lobbyNotice;
+                    RebuildPlayerList();
+                }
+            };
+
+            online.OnChallengeExpired += msg =>
+            {
+                bool wasPending = msg.challengeId == pendingChallengeId;
+                pendingChallengeId = "";
+                if (wasPending) Close();
+                lobbyNotice = "Lời mời thách đấu đã hết hạn.";
+                if (screen == "online_lobby")
+                {
+                    if (lobbyNoticeLabel != null) lobbyNoticeLabel.text = lobbyNotice;
+                    RebuildPlayerList();
+                }
+            };
+
+            online.OnMatchStart += msg =>
+            {
+                Close();
+                pendingChallengeId = "";
+                lobbyNotice = "";
+                isOnlineMatch = true;
+                onlineSeat = msg.seat;
+                ownNick = string.IsNullOrEmpty(msg.ownNickname) ? nickname : msg.ownNickname;
+                enemyNick = string.IsNullOrEmpty(msg.enemyNickname) ? "ĐỐI THỦ" : msg.enemyNickname;
+                onlineState = null;
+                onlineLockPending = false;
+                match = null;
+                paused = false;
+                Time.timeScale = 1;
+                sequence = 0;
+                selected = -1;
+                lastRecord = 0;
+                previousCoinTotal = 0;
+                remaining = 30f;
+                transition = 0f;
+                Game();
+                phaseLabel.text = "CHIA BÀI";
+                sound?.Play("deal");
+            };
+
+            online.OnMatchState += state =>
+            {
+                if (!isOnlineMatch) return;
+                bool newTurn = onlineState == null || state.turn != onlineState.turn;
+                onlineState = state;
+                onlineSeat = state.seat;
+                if (!string.IsNullOrEmpty(state.ownNickname)) ownNick = state.ownNickname;
+                if (!string.IsNullOrEmpty(state.enemyNickname)) enemyNick = state.enemyNickname;
+                remaining = Mathf.Max(0f, state.remainingSeconds);
+                if (newTurn || state.ownLocked || state.awaitingNextTurn || state.finished)
+                    onlineLockPending = false;
+                selected = state.ownSelectedId;
+                Refresh();
+            };
+
+            online.OnServerError += err =>
+            {
+                string message = string.IsNullOrEmpty(err.message) ? "Không thể xử lý yêu cầu." : err.message;
+                if (screen == "online_register")
+                {
+                    if (onlineStatusLabel != null)
+                    {
+                        onlineStatusLabel.color = C("E1947F");
+                        onlineStatusLabel.text = message;
+                    }
+                    if (registerButton != null) registerButton.interactable = true;
+                }
+                else if (screen == "online_connecting")
+                {
+                    ShowConnectionErrorModal(message);
+                }
+                else if (screen == "online_lobby")
+                {
+                    lobbyNotice = message;
+                    if (lobbyNoticeLabel != null) lobbyNoticeLabel.text = lobbyNotice;
+                }
+            };
+
+            online.OnDisconnected += reason =>
+            {
+                pendingChallengeId = "";
+                onlineLockPending = false;
+                if (screen == "online_connecting" || screen == "online_register")
+                {
+                    ShowConnectionErrorModal(reason);
+                }
+                else if (screen == "online_lobby" || (screen == "game" && isOnlineMatch && !Done()))
+                {
+                    isOnlineMatch = false;
+                    onlineState = null;
+                    Modal("MẤT KẾT NỐI");
+                    Label(modal, reason, 100, 185, 700, 140, 27, Cream, TextAnchor.MiddleCenter);
+                    Btn(modal, "THỬ LẠI", 140, 430, 290, 60, Teal, () =>
+                    {
+                        Close();
+                        EnterOnline();
+                    });
+                    Btn(modal, "VỀ MENU", 470, 430, 290, 60, Panel, Menu);
+                }
+            };
+        }
+
+        void ShowConnectionErrorModal(string message)
+        {
+            Modal("CHƯA THỂ KẾT NỐI");
+            Label(modal, message, 90, 185, 720, 140, 27, Cream, TextAnchor.MiddleCenter);
+            Btn(modal, "THỬ LẠI", 140, 430, 290, 60, Gold, () =>
+            {
+                Close();
+                EnterOnline();
+            });
+            Btn(modal, "VỀ MENU", 470, 430, 290, 60, Panel, Menu);
+        }
+
+        void EnterOnline()
+        {
+            isOnlineMatch = false;
+            onlineState = null;
+            pendingChallengeId = "";
+            OnlineConnecting();
+            online?.Connect(serverUrl, deviceUid);
+        }
+
+        void OnlineConnecting()
+        {
+            Page("online_connecting");
+            Box(page, 380, 200, 840, 480, Ink);
+
+            var c1 = CardUI(page, 690, 240, 105, 174, null);
+            c1.Set(Kind.King);
+            c1.root.localRotation = Quaternion.Euler(0, 0, 8);
+            var c2 = CardUI(page, 805, 240, 105, 174, null);
+            c2.Set(Kind.Slave);
+            c2.root.localRotation = Quaternion.Euler(0, 0, -8);
+
+            var headingText = Label(page, "SẢNH CHƠI ONLINE", 430, 442, 740, 56, 36, Cream, TextAnchor.MiddleCenter);
+            headingText.font = titleFont;
+            onlineStatusLabel = Label(page, "Đang kết nối tới bàn cược...", 430, 505, 740, 44, 24, Gold, TextAnchor.MiddleCenter);
+            Btn(page, "HỦY", 650, 578, 300, 54, Panel, Menu);
+        }
+
+        void OnlineRegister()
+        {
+            Page("online_register");
+            Title("KHẮC DANH TÍNH", "Chọn tên người chơi của bạn trên bàn cược.");
+            Box(page, 360, 215, 880, 505, Ink);
+
+            var crestLeft = CardUI(page, 695, 245, 92, 152, null);
+            crestLeft.Set(Kind.King);
+            crestLeft.root.localRotation = Quaternion.Euler(0, 0, 7);
+            var crestRight = CardUI(page, 813, 245, 92, 152, null);
+            crestRight.Set(Kind.Slave);
+            crestRight.root.localRotation = Quaternion.Euler(0, 0, -7);
+
+            Label(page, "TÊN NGƯỜI CHƠI (2–20 KÝ TỰ)", 440, 420, 720, 34, 22, Gold, TextAnchor.MiddleLeft);
+            nicknameInput = Field(page, "", 440, 460, 720, 58, "Nhập tên bạn muốn sử dụng...", 20);
+            Label(page, "Tên này gắn cố định với thiết bị của bạn và không thể đổi sau khi xác nhận.", 440, 530, 720, 34, 20, Muted, TextAnchor.MiddleCenter);
+            onlineStatusLabel = Label(page, "", 440, 568, 720, 36, 21, C("E1947F"), TextAnchor.MiddleCenter);
+            registerButton = Btn(page, "XÁC NHẬN & VÀO SẢNH", 530, 622, 540, 58, Gold, SubmitRegistration);
+            Back();
+        }
+
+        void SubmitRegistration()
+        {
+            if (online == null) return;
+            string raw = nicknameInput != null ? nicknameInput.text : "";
+            string cleaned = string.Join(" ", (raw ?? "").Trim().Split(new[] { ' ', '\t', '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries));
+            if (cleaned.Length < 2 || cleaned.Length > 20)
+            {
+                if (onlineStatusLabel != null)
+                {
+                    onlineStatusLabel.color = C("E1947F");
+                    onlineStatusLabel.text = "Tên người chơi cần từ 2 đến 20 ký tự.";
+                }
+                return;
+            }
+
+            if (onlineStatusLabel != null)
+            {
+                onlineStatusLabel.color = Gold;
+                onlineStatusLabel.text = "Đang ghi danh lên sảnh chờ...";
+            }
+            if (registerButton != null) registerButton.interactable = false;
+            online.RegisterNickname(cleaned);
+        }
+
+        void OnlineLobby()
+        {
+            isOnlineMatch = false;
+            onlineState = null;
+            Page("online_lobby");
+
+            // Top header bar matching Game() HUD symmetry
+            Box(page, 0, 0, 1600, 93, Ink);
+            var brand = Label(page, "DEAD MAN’S HAND", 30, 23, 370, 46, 29, Cream, TextAnchor.MiddleLeft);
+            brand.font = titleFont;
+            Label(page, "SẢNH CHỜ ĐỐI KHÁNG", 410, 14, 780, 42, 27, Gold, TextAnchor.MiddleCenter);
+            lobbyCountLabel = Label(page, "", 410, 56, 780, 26, 18, Muted, TextAnchor.MiddleCenter);
+
+            lobbyRefreshBtn = Btn(page, "", 1205, 22, 185, 48, Panel, RefreshLobby);
+            var spinRect = Rect(lobbyRefreshBtn.transform, "RefreshSpinner", 18, 12, 24, 24);
+            lobbyRefreshSpinner = spinRect.gameObject.AddComponent<RefreshSpinner>();
+            lobbyRefreshSpinner.color = Gold;
+            lobbyRefreshSpinner.reduced = reduced;
+            lobbyRefreshSpinner.raycastTarget = false;
+            lobbyRefreshText = Label(lobbyRefreshBtn.transform, "LÀM MỚI", 46, 0, 128, 48, 21, Cream, TextAnchor.MiddleCenter);
+
+            Btn(page, "VỀ MENU", 1405, 22, 165, 48, Panel, Menu);
+
+            // Left card: Player identity & duel side preference
+            Box(page, 55, 126, 405, 730, Ink);
+            var cardK = CardUI(page, 168, 158, 86, 142, null);
+            cardK.Set(Kind.King);
+            cardK.root.localRotation = Quaternion.Euler(0, 0, 8);
+            var cardS = CardUI(page, 262, 158, 86, 142, null);
+            cardS.Set(Kind.Slave);
+            cardS.root.localRotation = Quaternion.Euler(0, 0, -8);
+
+            var nickText = Label(page, nickname, 80, 330, 355, 50, 36, Cream, TextAnchor.MiddleCenter);
+            nickText.font = titleFont;
+            Label(page, OnlineIdentity.ShortTag(deviceUid), 85, 384, 345, 30, 19, Muted, TextAnchor.MiddleCenter);
+            Label(page, "● Đang trực tuyến", 85, 418, 345, 30, 20, C("7FD1AE"), TextAnchor.MiddleCenter);
+
+            Box(page, 88, 468, 340, 2, new Color(Gold.r, Gold.g, Gold.b, .35f));
+
+            Label(page, "PHE KHI THÁCH ĐẤU", 80, 496, 355, 30, 19, Gold, TextAnchor.MiddleCenter);
+            var track = Rect(page, "SideSelectorTrack", 78, 540, 360, 52);
+            var trackImg = track.gameObject.AddComponent<Image>();
+            trackImg.color = Panel;
+            trackImg.raycastTarget = false;
+            var trackOutline = track.gameObject.AddComponent<Outline>();
+            trackOutline.effectColor = new Color(Gold.r, Gold.g, Gold.b, .45f);
+            trackOutline.effectDistance = new Vector2(1, -1);
+
+            sideRandomBtn = FlatChoiceBtn(page, "NGẪU NHIÊN", 82, 544, 116, 44, () => SelectPreferredSide("random"));
+            sideKingBtn = FlatChoiceBtn(page, "KING", 202, 544, 112, 44, () => SelectPreferredSide("king"));
+            sideSlaveBtn = FlatChoiceBtn(page, "SLAVE", 318, 544, 116, 44, () => SelectPreferredSide("slave"));
+
+            Btn(page, "BẢNG XẾP HẠNG", 95, 648, 325, 56, Gold, OpenLeaderboard);
+            Btn(page, "LUẬT BÀN CHƠI", 95, 724, 325, 56, Panel, ShowHelp);
+
+            // Right card: Online opponents hall
+            Box(page, 485, 126, 1060, 730, Ink);
+            var hallTitle = Label(page, "TÌM ĐỐI THỦ", 518, 148, 520, 42, 28, Gold);
+            hallTitle.font = titleFont;
+            lobbySubCountLabel = Label(page, "", 980, 154, 530, 34, 20, Muted, TextAnchor.MiddleRight);
+
+            Box(page, 512, 204, 1006, 44, Panel);
+            Label(page, "ĐỐI THỦ", 540, 211, 440, 30, 18, Gold, TextAnchor.MiddleLeft);
+            Label(page, "TRẠNG THÁI", 960, 211, 240, 30, 18, Gold, TextAnchor.MiddleCenter);
+            Label(page, "THÁCH ĐẤU", 1245, 211, 245, 30, 18, Gold, TextAnchor.MiddleCenter);
+
+            var view = Box(page, 512, 254, 1006, 522, new Color(.06f, .05f, .04f, .88f));
+            view.gameObject.AddComponent<RectMask2D>();
+            view.GetComponent<Image>().raycastTarget = true;
+
+            lobbyListContent = Rect(view, "LobbyListContent", 0, 0, 1006, 522);
+            var sr = view.gameObject.AddComponent<ScrollRect>();
+            sr.viewport = view;
+            sr.content = lobbyListContent;
+            sr.horizontal = false;
+            sr.movementType = ScrollRect.MovementType.Clamped;
+            sr.scrollSensitivity = 36f;
+
+            lobbyNoticeLabel = Label(page, lobbyNotice, 512, 794, 1006, 40, 21, Gold, TextAnchor.MiddleCenter);
+
+            UpdateSideSelector();
+            RebuildPlayerList();
+        }
+
+        void RefreshLobby()
+        {
+            if (screen != "online_lobby") return;
+            online?.RequestPlayerList();
+            if (lobbyRefreshSpinner != null && !lobbyRefreshSpinner.spinning)
+                StartCoroutine(SpinRefreshButton(presentationEpoch));
+        }
+
+        IEnumerator SpinRefreshButton(int epoch)
+        {
+            if (lobbyRefreshSpinner != null)
+            {
+                lobbyRefreshSpinner.reduced = reduced;
+                lobbyRefreshSpinner.spinning = true;
+            }
+            if (lobbyRefreshText != null)
+                lobbyRefreshText.text = reduced ? "ĐANG TẢI" : "LÀM MỚI";
+            if (lobbyRefreshBtn != null)
+                lobbyRefreshBtn.interactable = false;
+
+            yield return new WaitForSecondsRealtime(.65f);
+            if (epoch != presentationEpoch || screen != "online_lobby") yield break;
+
+            if (lobbyRefreshSpinner != null)
+                lobbyRefreshSpinner.spinning = false;
+            if (lobbyRefreshText != null)
+                lobbyRefreshText.text = "LÀM MỚI";
+            if (lobbyRefreshBtn != null)
+                lobbyRefreshBtn.interactable = true;
+
+            if (string.IsNullOrEmpty(lobbyNotice) && lobbyNoticeLabel != null)
+            {
+                int noticeId = ++refreshNoticeEpoch;
+                lobbyNoticeLabel.text = "Đã cập nhật danh sách.";
+                yield return new WaitForSecondsRealtime(1.6f);
+                if (epoch == presentationEpoch && screen == "online_lobby" && noticeId == refreshNoticeEpoch && string.IsNullOrEmpty(lobbyNotice) && lobbyNoticeLabel != null)
+                    lobbyNoticeLabel.text = "";
+            }
+        }
+
+        void OpenLeaderboard()
+        {
+            WideModal("BẢNG XẾP HẠNG");
+            Label(modal, "Đang tải bảng xếp hạng...", 120, 290, 900, 60, 26, Gold, TextAnchor.MiddleCenter);
+            Btn(modal, "ĐÓNG", 415, 636, 310, 56, Panel, Close);
+            online?.RequestLeaderboard();
+        }
+
+        void ShowLeaderboardModal(LeaderboardMessage msg)
+        {
+            WideModal("BẢNG XẾP HẠNG");
+            int total = msg != null ? msg.totalPlayers : 0;
+            Label(modal, "Thắng +3 điểm  •  Hòa +1 điểm  •  Tổng " + total + " người chơi", 60, 84, 1020, 34, 20, Muted, TextAnchor.MiddleCenter);
+
+            Box(modal, 48, 128, 1044, 42, Panel);
+            Label(modal, "HẠNG", 64, 134, 90, 30, 18, Gold, TextAnchor.MiddleCenter);
+            Label(modal, "NGƯỜI CHƠI", 174, 134, 380, 30, 18, Gold, TextAnchor.MiddleLeft);
+            Label(modal, "T / H / B", 574, 134, 200, 30, 18, Gold, TextAnchor.MiddleCenter);
+            Label(modal, "TỈ LỆ", 784, 134, 140, 30, 18, Gold, TextAnchor.MiddleCenter);
+            Label(modal, "ĐIỂM", 934, 134, 130, 30, 18, Gold, TextAnchor.MiddleCenter);
+
+            var view = Box(modal, 48, 174, 1044, 370, new Color(.06f, .05f, .04f, .92f));
+            view.gameObject.AddComponent<RectMask2D>();
+            view.GetComponent<Image>().raycastTarget = true;
+
+            var content = Rect(view, "LeaderboardContent", 0, 0, 1044, 370);
+            var sr = view.gameObject.AddComponent<ScrollRect>();
+            sr.viewport = view;
+            sr.content = content;
+            sr.horizontal = false;
+            sr.movementType = ScrollRect.MovementType.Clamped;
+            sr.scrollSensitivity = 36f;
+
+            var entries = msg != null && msg.entries != null ? msg.entries : new LeaderboardEntryDto[0];
+            if (entries.Length == 0)
+            {
+                content.sizeDelta = new Vector2(1044, 370);
+                Label(content, "Chưa có dữ liệu xếp hạng.", 60, 150, 924, 50, 24, Muted, TextAnchor.MiddleCenter);
+            }
+            else
+            {
+                float rowHeight = 62f;
+                float y = 10f;
+                foreach (var e in entries)
+                {
+                    if (e == null) continue;
+                    bool isSelf = e.uid == deviceUid || (online != null && e.uid == online.PlayerId);
+                    var row = Box(content, 12, y, 1020, 54, isSelf ? new Color(.14f, .19f, .18f, .96f) : Panel);
+
+                    Color rankColor = e.rank == 1 ? Gold : e.rank == 2 ? Cream : e.rank == 3 ? C("D2996B") : Muted;
+                    var rankLbl = Label(row, "#" + e.rank, 12, 8, 90, 38, 22, rankColor, TextAnchor.MiddleCenter);
+                    if (e.rank <= 3) rankLbl.font = titleFont;
+
+                    string name = (isSelf ? e.nickname + " (BẠN)" : e.nickname) + "  " + OnlineIdentity.ShortTag(e.uid);
+                    Label(row, name, 114, 8, 390, 38, 21, isSelf ? Gold : Cream, TextAnchor.MiddleLeft);
+
+                    Label(row, e.wins + " / " + e.draws + " / " + e.losses, 514, 8, 200, 38, 20, Cream, TextAnchor.MiddleCenter);
+                    string rateText = e.matches > 0 ? e.winRate.ToString("0.#") + "%" : "—";
+                    Label(row, rateText, 724, 8, 140, 38, 20, Muted, TextAnchor.MiddleCenter);
+                    Label(row, e.points.ToString(), 874, 8, 130, 38, 23, Gold, TextAnchor.MiddleCenter);
+
+                    y += rowHeight;
+                }
+                content.sizeDelta = new Vector2(1044, Mathf.Max(370, y + 8f));
+            }
+
+            if (msg != null && msg.selfEntry != null && msg.selfEntry.rank > 0)
+            {
+                var s = msg.selfEntry;
+                var selfBar = Box(modal, 48, 554, 1044, 58, new Color(.14f, .19f, .18f, .96f));
+                Label(selfBar, "HẠNG CỦA BẠN: #" + s.rank, 20, 10, 260, 38, 22, Gold, TextAnchor.MiddleLeft);
+                Label(selfBar, s.nickname + "  " + OnlineIdentity.ShortTag(s.uid), 290, 10, 310, 38, 21, Cream, TextAnchor.MiddleLeft);
+                Label(selfBar, s.wins + "T • " + s.draws + "H • " + s.losses + "B", 610, 10, 220, 38, 20, Cream, TextAnchor.MiddleCenter);
+                Label(selfBar, s.points + " điểm", 845, 10, 175, 38, 22, Gold, TextAnchor.MiddleRight);
+            }
+
+            Btn(modal, "LÀM MỚI", 240, 636, 300, 56, Panel, OpenLeaderboard);
+            Btn(modal, "ĐÓNG", 600, 636, 300, 56, Gold, Close);
+        }
+
+        void SelectPreferredSide(string side)
+        {
+            preferredSide = side;
+            UpdateSideSelector();
+        }
+
+        void UpdateSideSelector()
+        {
+            StyleChoiceButton(sideRandomBtn, preferredSide == "random");
+            StyleChoiceButton(sideKingBtn, preferredSide == "king");
+            StyleChoiceButton(sideSlaveBtn, preferredSide == "slave");
+        }
+
+        void StyleChoiceButton(Button btn, bool active)
+        {
+            if (btn == null) return;
+            var img = btn.GetComponent<Image>();
+            if (img != null) img.color = active ? Gold : Ink;
+            var txt = btn.GetComponentInChildren<Text>();
+            if (txt != null)
+            {
+                txt.color = active ? Ink : Cream;
+                txt.fontSize = 18;
+            }
+        }
+
+        void RebuildPlayerList()
+        {
+            if (screen != "online_lobby" || lobbyListContent == null) return;
+
+            for (int i = lobbyListContent.childCount - 1; i >= 0; i--)
+                Destroy(lobbyListContent.GetChild(i).gameObject);
+
+            var players = onlinePlayers ?? new OnlinePlayerInfo[0];
+            int total = players.Length;
+            var opponents = players.Where(p => p != null && p.id != deviceUid && (online == null || p.id != online.PlayerId)).ToList();
+            int readyCount = opponents.Count(p => p.status == "idle");
+            int busyCount = opponents.Count - readyCount;
+
+            if (lobbyCountLabel != null)
+                lobbyCountLabel.text = "Trực tuyến: " + total + " người chơi";
+            if (lobbySubCountLabel != null)
+                lobbySubCountLabel.text = opponents.Count == 0
+                    ? "Không có đối thủ khác"
+                    : readyCount + " sẵn sàng  •  " + busyCount + " đang đấu";
+
+            if (opponents.Count == 0)
+            {
+                lobbyListContent.sizeDelta = new Vector2(1006, 522);
+                Label(lobbyListContent, "Chưa có đối thủ nào trực tuyến lúc này.\nDanh sách sẽ tự động cập nhật khi có người chơi mới.", 80, 195, 846, 90, 23, Muted, TextAnchor.MiddleCenter);
+                return;
+            }
+
+            float rowHeight = 82f;
+            float padding = 14f;
+            float y = padding;
+            bool busyWithChallenge = !string.IsNullOrEmpty(pendingChallengeId);
+
+            foreach (var p in opponents)
+            {
+                var row = Box(lobbyListContent, 14, y, 978, 72, Panel);
+
+                var badge = Box(row, 16, 13, 46, 46, Ink);
+                string initial = string.IsNullOrEmpty(p.nickname) ? "?" : p.nickname.Substring(0, 1).ToUpperInvariant();
+                var emblem = Label(badge, initial, 0, 0, 46, 46, 24, Gold, TextAnchor.MiddleCenter);
+                emblem.font = titleFont;
+
+                Label(row, p.nickname, 76, 10, 380, 32, 23, Cream, TextAnchor.MiddleLeft);
+                Label(row, OnlineIdentity.ShortTag(p.id), 76, 40, 200, 24, 16, Muted, TextAnchor.MiddleLeft);
+
+                bool isIdle = p.status == "idle";
+                Label(row, isIdle ? "● Sẵn sàng" : "● Đang đấu", 450, 18, 230, 36, 20, isIdle ? C("7FD1AE") : C("E1947F"), TextAnchor.MiddleCenter);
+
+                string targetId = p.id;
+                var btn = Btn(row, isIdle ? "THÁCH ĐẤU" : "ĐANG ĐẤU", 740, 13, 216, 46, isIdle ? Teal : Ink, () =>
+                {
+                    lobbyNotice = "";
+                    if (lobbyNoticeLabel != null) lobbyNoticeLabel.text = "";
+                    online?.SendChallenge(targetId, preferredSide);
+                });
+                btn.interactable = isIdle && !busyWithChallenge;
+
+                y += rowHeight;
+            }
+
+            lobbyListContent.sizeDelta = new Vector2(1006, Mathf.Max(522, y + padding));
+        }
+
+        void ShowOutgoingChallengeModal(ChallengeSentMessage msg)
+        {
+            Modal("ĐÃ GỬI THÁCH ĐẤU");
+            var preview = CardUI(modal, 402, 118, 96, 158, null);
+            preview.Set(msg.side == "slave" ? Kind.Slave : Kind.King);
+            string sideText = msg.side == "king" ? "Bạn cầm King" : msg.side == "slave" ? "Bạn cầm Slave" : "Chia phe ngẫu nhiên";
+            Label(modal, "Đang chờ " + msg.toNickname + " (" + OnlineIdentity.ShortTag(msg.toId) + ") phản hồi\n" + sideText, 80, 294, 740, 90, 27, Cream, TextAnchor.MiddleCenter);
+            challengeTimerLabel = Label(modal, "Thời gian còn lại: " + Mathf.CeilToInt(challengeRemaining) + " s", 150, 392, 600, 44, 23, Gold, TextAnchor.MiddleCenter);
+            Btn(modal, "HỦY LỜI MỜI", 285, 476, 330, 62, Panel, () =>
+            {
+                string cid = pendingChallengeId;
+                pendingChallengeId = "";
+                Close();
+                online?.CancelChallenge(cid);
+                RebuildPlayerList();
+            });
+        }
+
+        void ShowIncomingChallengeModal(ChallengeReceivedMessage msg)
+        {
+            Modal("LỜI MỜI THÁCH ĐẤU");
+            var preview = CardUI(modal, 402, 118, 96, 158, null);
+            preview.Set(msg.side == "king" ? Kind.Slave : Kind.King);
+            string sideInfo = msg.side == "king"
+                ? "Đối thủ cầm King • Bạn cầm Slave"
+                : msg.side == "slave"
+                    ? "Đối thủ cầm Slave • Bạn cầm King"
+                    : "Chia phe King / Slave ngẫu nhiên";
+            Label(modal, msg.fromNickname + " (" + OnlineIdentity.ShortTag(msg.fromId) + ") mời bạn đấu!\n" + sideInfo, 80, 294, 740, 90, 27, Cream, TextAnchor.MiddleCenter);
+            challengeTimerLabel = Label(modal, "Thời gian còn lại: " + Mathf.CeilToInt(challengeRemaining) + " s", 150, 392, 600, 44, 23, Gold, TextAnchor.MiddleCenter);
+            Btn(modal, "CHẤP NHẬN", 120, 476, 310, 64, Teal, () =>
+            {
+                string cid = pendingChallengeId;
+                pendingChallengeId = "";
+                Close();
+                online?.RespondChallenge(cid, true);
+            });
+            Btn(modal, "TỪ CHỐI", 470, 476, 310, 64, Panel, () =>
+            {
+                string cid = pendingChallengeId;
+                pendingChallengeId = "";
+                Close();
+                online?.RespondChallenge(cid, false);
+                RebuildPlayerList();
+            });
         }
 
         void Slider(Transform p, float value, float min, float max, float x, float y, float w, UnityEngine.Events.UnityAction<float> action)

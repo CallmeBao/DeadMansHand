@@ -26,6 +26,35 @@ namespace DeadMansHand.Full
             cache.Add(key, found);
             return found;
         }
+
+        static Sprite beveledFill;
+        public static Sprite BeveledFill()
+        {
+            if (beveledFill != null) return beveledFill;
+            const int size = 32;
+            var texture = new Texture2D(size, size, TextureFormat.RGBA32, false);
+            texture.name = "DMH beveled fill";
+            texture.filterMode = FilterMode.Bilinear;
+            texture.wrapMode = TextureWrapMode.Clamp;
+            var pixels = new Color32[size * size];
+            for (int y = 0; y < size; y++)
+            {
+                float cy = y + .5f;
+                float dy = Mathf.Min(cy, size - cy);
+                for (int x = 0; x < size; x++)
+                {
+                    float cx = x + .5f;
+                    float dx = Mathf.Min(cx, size - cx);
+                    bool inside = dx >= 2f && dy >= 2f && (dx + dy) >= 10f;
+                    pixels[y * size + x] = inside ? new Color32(255, 255, 255, 255) : new Color32(0, 0, 0, 0);
+                }
+            }
+            texture.SetPixels32(pixels);
+            texture.Apply(false, true);
+            beveledFill = Sprite.Create(texture, new Rect(0, 0, size, size), new Vector2(.5f, .5f), 100f, 0, SpriteMeshType.FullRect, new Vector4(10, 10, 10, 10));
+            beveledFill.name = "DMH beveled fill sprite";
+            return beveledFill;
+        }
     }
 
     public abstract class DrawnGraphic : MaskableGraphic
@@ -123,6 +152,58 @@ namespace DeadMansHand.Full
                     Line(vh,previous,next,2,new Color(.65f,.87f,1,strength)); previous=next;
                 }
             }
+        }
+    }
+
+    public sealed class RefreshSpinner : DrawnGraphic
+    {
+        public float spinSpeed = 540f;
+        public bool spinning;
+        public bool reduced;
+
+        void Update()
+        {
+            if (spinning && !reduced)
+                rectTransform.Rotate(0f, 0f, -spinSpeed * Time.unscaledDeltaTime);
+            else if (rectTransform.localRotation != Quaternion.identity)
+                rectTransform.localRotation = Quaternion.identity;
+        }
+
+        protected override void OnPopulateMesh(VertexHelper vh)
+        {
+            vh.Clear();
+            var r = rectTransform.rect;
+            float radius = Mathf.Min(r.width, r.height) * .36f;
+            if (radius <= 1f) return;
+            var center = r.center;
+            float startDeg = 35f;
+            float sweepDeg = 275f;
+            int segments = 20;
+            float stroke = Mathf.Max(2f, radius * .24f);
+            Color tint = color;
+
+            Vector2 prev = Vector2.zero;
+            Vector2 lastDir = Vector2.right;
+            for (int i = 0; i <= segments; i++)
+            {
+                float rad = (startDeg - sweepDeg * i / segments) * Mathf.Deg2Rad;
+                Vector2 pt = center + new Vector2(Mathf.Cos(rad), Mathf.Sin(rad)) * radius;
+                if (i > 0)
+                {
+                    Line(vh, prev, pt, stroke, tint);
+                    lastDir = (pt - prev).normalized;
+                }
+                prev = pt;
+            }
+
+            // Arrowhead at the leading tip of the arc
+            Vector2 tip = prev + lastDir * (stroke * .7f);
+            Vector2 perp = new Vector2(-lastDir.y, lastDir.x);
+            int baseVert = vh.currentVertCount;
+            vh.AddVert(tip, tint, Vector2.zero);
+            vh.AddVert(prev - lastDir * (stroke * .9f) + perp * (stroke * 1.45f), tint, Vector2.zero);
+            vh.AddVert(prev - lastDir * (stroke * .9f) - perp * (stroke * 1.45f), tint, Vector2.zero);
+            vh.AddTriangle(baseVert, baseVert + 1, baseVert + 2);
         }
     }
 }
