@@ -13,7 +13,7 @@ namespace DeadMansHand.Full
 {
     public sealed class MatchTable : MonoBehaviour
     {
-        RectTransform canvas, page, modal;
+        RectTransform canvas, backdrop, page, modal;
         Font font;
         MatchAudio sound;
         CoinScale scale;
@@ -57,6 +57,17 @@ namespace DeadMansHand.Full
             Time.timeScale = 1;
             Time.fixedDeltaTime = 1f / 60;
             Application.targetFrameRate = 60;
+            #if UNITY_ANDROID || UNITY_IOS
+            Screen.autorotateToPortrait = false;
+            Screen.autorotateToPortraitUpsideDown = false;
+            Screen.autorotateToLandscapeLeft = true;
+            Screen.autorotateToLandscapeRight = true;
+            Screen.orientation = ScreenOrientation.LandscapeLeft;
+            Screen.orientation = ScreenOrientation.AutoRotation;
+            Screen.sleepTimeout = SleepTimeout.NeverSleep;
+            #endif
+            if (Camera.main != null)
+                Camera.main.backgroundColor = new Color(.03f, .02f, .01f, 1f);
             reduced = PlayerPrefs.GetInt("dmh.reduced", 0) == 1;
             volume = PlayerPrefs.GetFloat("dmh.volume", .55f);
             deviceUid = OnlineIdentity.GetOrCreateUid();
@@ -88,6 +99,11 @@ namespace DeadMansHand.Full
         void Page(string name)
         {
             Close();
+            if (backdrop != null)
+            {
+                backdrop.gameObject.SetActive(false);
+                Destroy(backdrop.gameObject);
+            }
             if (page != null)
             {
                 page.gameObject.SetActive(false);
@@ -108,26 +124,56 @@ namespace DeadMansHand.Full
             lobbyRefreshSpinner = null;
             lobbyListContent = null;
             screen = name;
+            backdrop = StretchOverlay(canvas, name + " Backdrop", new Color(.03f, .02f, .01f, 1f));
+            if (name != "game")
+            {
+                var bg = StretchOverlay(backdrop, "Room", Color.white);
+                var bgImg = bg.GetComponent<Image>();
+                bgImg.sprite = ProceduralArt.SpriteFor("room");
+                bgImg.preserveAspect = false;
+                var fitter = bg.gameObject.AddComponent<AspectRatioFitter>();
+                fitter.aspectMode = AspectRatioFitter.AspectMode.EnvelopeParent;
+                fitter.aspectRatio = 16f / 9f;
+                StretchOverlay(backdrop, "Shade", new Color(.03f, .02f, .01f, .6f));
+            }
             page = Rect(canvas, name, 0, 0, 1600, 900);
-            if(name != "game") Art(page, "room", 0, 0, 1600, 900);
-            Box(page, 0, 0, 1600, 900, new Color(.03f, .02f, .01f, name == "game" ? 1f : .6f));
+            page.anchorMin = page.anchorMax = page.pivot = new Vector2(.5f, .5f);
+            page.anchoredPosition = Vector2.zero;
+        }
+
+        RectTransform StretchOverlay(Transform parent, string name, Color color)
+        {
+            var r = Rect(parent, name, 0, 0, 0, 0);
+            r.anchorMin = Vector2.zero;
+            r.anchorMax = Vector2.one;
+            r.pivot = new Vector2(.5f, .5f);
+            r.offsetMin = r.offsetMax = Vector2.zero;
+            var im = r.gameObject.AddComponent<Image>();
+            im.color = color;
+            im.raycastTarget = false;
+            return r;
         }
 
         void Menu()
         {
             Reset(); Page("menu");
             online?.Disconnect(silent: true);
-            Box(page, 60, 70, 605, 745, new Color(.07f,.055f,.04f,.96f));
-            Label(page,"MỘT MÓN NỢ. MỘT CƠ HỘI SỐNG.",100,98,520,35,21,Gold);
-            var title=Label(page,"DEAD MAN’S\nHAND",98,146,530,170,72,Cream); title.font=titleFont;
-            Label(page,"Đọc đối thủ. Đừng để cán cân gọi tên bạn.",102,332,510,60,25,Muted);
+            Box(page, 60, 70, 605, 745, new Color(Ink.r, Ink.g, Ink.b, .97f));
+            Label(page,"MỘT MÓN NỢ. MỘT CƠ HỘI SỐNG.",85,96,555,32,20,Gold,TextAnchor.MiddleCenter);
+            if (ApprovedArt.Find("logo") != null)
+                Art(page, "logo", 80, 134, 565, 198);
+            else
+            {
+                var title=Label(page,"DEAD MAN’S\nHAND",98,146,530,170,72,Cream); title.font=titleFont;
+            }
+            Label(page,"Đọc đối thủ. Đừng để cán cân gọi tên bạn.",85,342,555,50,23,Muted,TextAnchor.MiddleCenter);
             Btn(page,"CHƠI ĐƠN",105,415,510,54,Teal,Side);
             Btn(page,"CHƠI ONLINE",105,480,510,54,Gold,EnterOnline);
             Btn(page,"HƯỚNG DẪN",105,545,510,52,Panel,()=>{tutorial=0;Tutorial();});
             Btn(page,"CÀI ĐẶT",105,608,248,52,Panel,Settings);
             Btn(page,"CREDITS",367,608,248,52,Panel,Credits);
             Btn(page,"THOÁT",105,671,510,52,Panel,()=>Application.Quit());
-            Label(page,"LUẬT 2.0  •  12 CITIZEN  •  5 COIN NỢ",105,745,510,35,21,Gold);
+            Label(page,"LUẬT 2.0  •  12 CITIZEN  •  5 COIN NỢ",105,745,510,35,21,Gold,TextAnchor.MiddleCenter);
             var a=CardUI(page,755,255,205,339,null); a.Set(Kind.King); a.root.localRotation=Quaternion.Euler(0,0,9);
             var b=CardUI(page,970,220,205,339,null); b.Set(Kind.Citizen);
             var c=CardUI(page,1185,255,205,339,null); c.Set(Kind.Slave); c.root.localRotation=Quaternion.Euler(0,0,-9);
@@ -750,7 +796,15 @@ namespace DeadMansHand.Full
         void Credits()
         {
             Modal("DEAD MAN’S HAND");
-            Label(modal,"Lê Gia Bảo • Hoàng Thế Huy • Nguyễn Văn Hiệp\n\nBộ luật King–Citizen–Slave • GDD 2.0\n\nGiữ nguyên tranh bài từ thiết kế đã cung cấp.\nCoin, cán cân và điện giật chỉ thể hiện kết quả trận.\n\nUnity 6000.6 • Bản thiết kế được duyệt",70,150,760,330,27,Cream,TextAnchor.MiddleCenter);
+            if (ApprovedArt.Find("logo") != null)
+            {
+                Art(modal, "logo", 240, 104, 420, 132);
+                Label(modal,"Lê Gia Bảo • Hoàng Thế Huy • Nguyễn Văn Hiệp\n\nBộ luật King–Citizen–Slave • GDD 2.0\n\nGiữ nguyên tranh bài từ thiết kế đã cung cấp.\nCoin, cán cân và điện giật chỉ thể hiện kết quả trận.\n\nUnity 6000.6 • Bản thiết kế được duyệt",70,246,760,286,25,Cream,TextAnchor.MiddleCenter);
+            }
+            else
+            {
+                Label(modal,"Lê Gia Bảo • Hoàng Thế Huy • Nguyễn Văn Hiệp\n\nBộ luật King–Citizen–Slave • GDD 2.0\n\nGiữ nguyên tranh bài từ thiết kế đã cung cấp.\nCoin, cán cân và điện giật chỉ thể hiện kết quả trận.\n\nUnity 6000.6 • Bản thiết kế được duyệt",70,150,760,330,27,Cream,TextAnchor.MiddleCenter);
+            }
             Btn(modal,"ĐÓNG",300,550,300,55,Teal,Close);
         }
 
@@ -790,9 +844,11 @@ namespace DeadMansHand.Full
         void Modal(string title)
         {
             Close();
-            var shade = Box(canvas, 0, 0, 1600, 900, new Color(0, 0, 0, .76f));
+            var shade = StretchOverlay(canvas, "Modal Shade", new Color(0, 0, 0, .76f));
             shade.GetComponent<Image>().raycastTarget = true;
-            modal = Rect(shade, "Modal", 350, 125, 900, 650);
+            modal = Rect(shade, "Modal", 0, 0, 900, 650);
+            modal.anchorMin = modal.anchorMax = modal.pivot = new Vector2(.5f, .5f);
+            modal.anchoredPosition = Vector2.zero;
             Box(modal, 0, 0, 900, 650, Ink);
             var caption=Label(modal, title, 40, 35, 820, 65, 35, Gold, TextAnchor.MiddleCenter); caption.font=titleFont;
         }
@@ -800,9 +856,11 @@ namespace DeadMansHand.Full
         void WideModal(string title)
         {
             Close();
-            var shade = Box(canvas, 0, 0, 1600, 900, new Color(0, 0, 0, .78f));
+            var shade = StretchOverlay(canvas, "Modal Shade", new Color(0, 0, 0, .78f));
             shade.GetComponent<Image>().raycastTarget = true;
-            modal = Rect(shade, "Modal", 230, 90, 1140, 720);
+            modal = Rect(shade, "Modal", 0, 0, 1140, 720);
+            modal.anchorMin = modal.anchorMax = modal.pivot = new Vector2(.5f, .5f);
+            modal.anchoredPosition = Vector2.zero;
             Box(modal, 0, 0, 1140, 720, Ink);
             var caption = Label(modal, title, 40, 26, 1060, 56, 34, Gold, TextAnchor.MiddleCenter);
             caption.font = titleFont;
@@ -1171,16 +1229,23 @@ namespace DeadMansHand.Full
             Page("online_connecting");
             Box(page, 380, 200, 840, 480, Ink);
 
-            var c1 = CardUI(page, 690, 240, 105, 174, null);
-            c1.Set(Kind.King);
-            c1.root.localRotation = Quaternion.Euler(0, 0, 8);
-            var c2 = CardUI(page, 805, 240, 105, 174, null);
-            c2.Set(Kind.Slave);
-            c2.root.localRotation = Quaternion.Euler(0, 0, -8);
+            if (ApprovedArt.Find("icon") != null)
+            {
+                Art(page, "icon", 705, 224, 190, 190);
+            }
+            else
+            {
+                var c1 = CardUI(page, 690, 240, 105, 174, null);
+                c1.Set(Kind.King);
+                c1.root.localRotation = Quaternion.Euler(0, 0, 8);
+                var c2 = CardUI(page, 805, 240, 105, 174, null);
+                c2.Set(Kind.Slave);
+                c2.root.localRotation = Quaternion.Euler(0, 0, -8);
+            }
 
-            var headingText = Label(page, "SẢNH CHƠI ONLINE", 430, 442, 740, 56, 36, Cream, TextAnchor.MiddleCenter);
+            var headingText = Label(page, "SẢNH CHƠI ONLINE", 430, 434, 740, 56, 36, Cream, TextAnchor.MiddleCenter);
             headingText.font = titleFont;
-            onlineStatusLabel = Label(page, "Đang kết nối tới bàn cược...", 430, 505, 740, 44, 24, Gold, TextAnchor.MiddleCenter);
+            onlineStatusLabel = Label(page, "Đang kết nối tới bàn cược...", 430, 498, 740, 44, 24, Gold, TextAnchor.MiddleCenter);
             Btn(page, "HỦY", 650, 578, 300, 54, Panel, Menu);
         }
 

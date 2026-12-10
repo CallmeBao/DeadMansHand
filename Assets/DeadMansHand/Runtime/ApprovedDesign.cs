@@ -11,6 +11,8 @@ namespace DeadMansHand.Full
         static readonly Dictionary<string, Sprite> cache = new Dictionary<string, Sprite>();
         public static Sprite Find(string key)
         {
+            if (key == "logo" || key == "icon")
+                return FindBrand(key);
             if (key != "king" && key != "citizen" && key != "slave" && key != "room") return null;
             Sprite found;
             if (cache.TryGetValue(key, out found)) return found;
@@ -23,6 +25,20 @@ namespace DeadMansHand.Full
                 key == "citizen" ? new Rect(532, 122, 474, 778) : new Rect(1032, 122, 472, 778);
             found = Sprite.Create(texture, region, new Vector2(.5f, .5f), 100);
             found.name = "Preserved original / " + key;
+            cache.Add(key, found);
+            return found;
+        }
+
+        static Sprite FindBrand(string key)
+        {
+            Sprite found;
+            if (cache.TryGetValue(key, out found)) return found;
+            var texture = Resources.Load<Texture2D>("ApprovedArt/" + key);
+            if (texture == null) return null;
+            texture.filterMode = FilterMode.Bilinear;
+            texture.wrapMode = TextureWrapMode.Clamp;
+            found = Sprite.Create(texture, new Rect(0, 0, texture.width, texture.height), new Vector2(.5f, .5f), 100f);
+            found.name = "Brand art / " + key;
             cache.Add(key, found);
             return found;
         }
