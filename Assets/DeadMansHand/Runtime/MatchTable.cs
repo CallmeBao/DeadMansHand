@@ -1244,6 +1244,8 @@ namespace DeadMansHand.Full
 
             lobbyRefreshBtn = Btn(page, "", 1205, 22, 185, 48, Panel, RefreshLobby);
             var spinRect = Rect(lobbyRefreshBtn.transform, "RefreshSpinner", 18, 12, 24, 24);
+            spinRect.pivot = new Vector2(.5f, .5f);
+            spinRect.anchoredPosition = new Vector2(30f, -24f);
             lobbyRefreshSpinner = spinRect.gameObject.AddComponent<RefreshSpinner>();
             lobbyRefreshSpinner.color = Gold;
             lobbyRefreshSpinner.reduced = reduced;
